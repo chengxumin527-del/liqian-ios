@@ -25,6 +25,7 @@ final class AppleIDClient: @unchecked Sendable {
         return URLSession(configuration: configuration, delegate: redirect, delegateQueue: nil)
     }()
 
+    private let grandSlam = GrandSlamClient()
     private var cookies: [String: String] = [:]
     private var widgetKey = ""
     private var sessionID = ""
@@ -33,85 +34,23 @@ final class AppleIDClient: @unchecked Sendable {
     private var phoneID: Int?
 
     func signIn(appleID: String, password: SecretString) async throws -> LoginStep {
-        widgetKey = try await fetchWidgetKey()
-        let challenge = try await hashcashChallenge()
-        let token = try Hashcash.mint(bits: challenge.bits, challenge: challenge.challenge)
-        let body = try password.reveal { value -> Data in
-            try JSONSerialization.data(withJSONObject: [
-                "accountName": appleID,
-                "password": value,
-                "rememberMe": true,
-            ])
+        let step = try await grandSlam.signIn(username: appleID, password: password)
+        if case .ready = step {
+            cookies["myacinfo"] = grandSlam.developerToken
         }
-        var request = try appleRequest(AppleEndpoints.idmsa.appendingPathComponent("appleauth/auth/signin"), method: "POST")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(widgetKey, forHTTPHeaderField: "X-Apple-Widget-Key")
-        request.setValue(token, forHTTPHeaderField: "X-Apple-HC")
-        request.httpBody = body
-        let response = try await send(request, secrets: [password])
-        if response.status == 409 {
-            phoneID = response.json.flatMap(Self.phoneID(in:))
-            return .needsCode(phoneID == nil ? "请输入受信任设备上的 6 位验证码。" : "请输入验证码。如果收不到设备提示，可以改发短信。")
-        }
-        guard cookies["myacinfo"] != nil else {
-            let detail = response.message.map { "登录没有完成：\($0)" } ?? "登录没有完成（HTTP \(response.status)）。"
-            throw LiQianError.apple(detail)
-        }
-        return .ready
+        return step
     }
 
     func submit(code: SecretString) async throws {
-        var request = try appleRequest(
-            AppleEndpoints.idmsa.appendingPathComponent("appleauth/auth/verify/trusteddevice/securitycode"),
-            method: "PUT"
-        )
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try code.reveal { value in
-            try JSONSerialization.data(withJSONObject: ["securityCode": ["code": value]])
-        }
-        let trusted = try await send(request, secrets: [code])
-        if !(200...299).contains(trusted.status), let phoneID {
-            var sms = try appleRequest(
-                AppleEndpoints.idmsa.appendingPathComponent("appleauth/auth/verify/phone/securitycode"),
-                method: "PUT"
-            )
-            sms.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            sms.httpBody = try code.reveal { value in
-                try JSONSerialization.data(withJSONObject: [
-                    "phoneNumber": ["id": phoneID],
-                    "securityCode": ["code": value],
-                    "mode": "sms",
-                ])
-            }
-            let phone = try await send(sms, secrets: [code])
-            guard (200...299).contains(phone.status) else {
-                throw LiQianError.apple("验证码没有通过（HTTP \(phone.status)）。")
-            }
-        } else if !(200...299).contains(trusted.status) {
-            throw LiQianError.apple("验证码没有通过（HTTP \(trusted.status)）。")
-        }
-        var trust = try appleRequest(AppleEndpoints.idmsa.appendingPathComponent("appleauth/auth/2sv/trust"))
-        trust.httpMethod = "GET"
-        _ = try await send(trust, secrets: [code])
-        guard cookies["myacinfo"] != nil else {
+        try await grandSlam.submit(code: code)
+        cookies["myacinfo"] = grandSlam.developerToken
+        guard cookies["myacinfo"]?.isEmpty == false else {
             throw LiQianError.apple("验证码之后没有拿到开发者会话。")
         }
     }
 
     func sendSMS() async throws {
-        guard let phoneID else {
-            throw LiQianError.apple("这个账号没有返回可用的手机号。请使用受信任设备上的验证码。")
-        }
-        var request = try appleRequest(AppleEndpoints.idmsa.appendingPathComponent("appleauth/auth/verify/phone"), method: "PUT")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "phoneNumber": ["id": phoneID],
-            "mode": "sms",
-        ])
-        let response = try await send(request, secrets: [])
-        guard (200...299).contains(response.status) else {
-            throw LiQianError.apple("短信没有发出去（HTTP \(response.status)）。")
-        }
+        try await grandSlam.sendSMS()
     }
 
     func prepare(bundleID: String, displayName: String, udid: String, deviceName: String) async throws -> PreparedSigning {
@@ -122,7 +61,7 @@ final class AppleIDClient: @unchecked Sendable {
         guard trimmedUDID.count >= 20 else {
             throw LiQianError.apple("还没有这台设备的 UDID。iOS 不允许应用直接读取它。请先用本机配对通道读取，或从电脑粘贴。没有 UDID 就做不出能装回这台手机的开发描述文件。")
         }
-        let teams = try DeveloperPortal.teams(from: try await portal("account/listTeams.action").data)
+        let teams = try DeveloperPortal.teams(parsing: try await portal("account/listTeams.action").data)
         let team = try DeveloperPortal.choosePersonal(teams)
         let key = try KeychainVault.loadOrCreateKey(teamID: team.teamID)
         let signer = SecRSASigner(key: key)
@@ -233,47 +172,90 @@ final class AppleIDClient: @unchecked Sendable {
         )
     }
 
-    private func fetchWidgetKey() async throws -> String {
-        var request = URLRequest(url: AppleEndpoints.appStoreConnect.appendingPathComponent("logout"))
-        request.httpMethod = "HEAD"
-        try AppleEndpoints.requireApple(request.url!)
-        let (_, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw LiQianError.apple("没有连上 App Store Connect。")
+    private func xcodePortal(_ path: String, fields: [String: String]) async throws -> PortalBody {
+        let action: String
+        if path.contains("listTeams") {
+            action = "listTeams.action"
+        } else if path.contains("listDevices") {
+            action = "ios/listDevices.action"
+        } else if path.contains("addDevices") {
+            action = "ios/addDevice.action"
+        } else if path.contains("listAppIds") {
+            action = "ios/listAppIds.action"
+        } else if path.contains("addAppId") {
+            action = "ios/addAppId.action"
+        } else if path.contains("submitCertificateRequest") {
+            action = "ios/submitDevelopmentCSR.action"
+        } else if path.contains("listCertRequests") {
+            action = "ios/listCertRequests.action"
+        } else if path.contains("downloadCertificate") {
+            action = "ios/downloadCertificateContent.action"
+        } else if path.contains("createProvisioningProfile") || path.contains("downloadProfile") {
+            action = "ios/downloadTeamProvisioningProfile.action"
+        } else {
+            action = path
         }
-        if let location = http.value(forHTTPHeaderField: "Location"),
-           let key = URLComponents(string: location)?.queryItems?.first(where: { $0.name == "widgetKey" })?.value,
-           !key.isEmpty {
-            return key
+        var payload: [String: Any] = [
+            "clientId": AppleEndpoints.xcodeClientID,
+            "protocolVersion": AppleEndpoints.protocolVersion,
+            "requestId": UUID().uuidString.uppercased(),
+            "myacinfo": grandSlam.developerToken,
+            "userLocale": ["zh_CN"],
+        ]
+        if let team = fields["teamId"] { payload["teamId"] = team }
+        if let udid = fields["deviceNumbers"] { payload["deviceNumber"] = udid }
+        if let name = fields["deviceNames"] ?? fields["name"] { payload["name"] = name }
+        if let identifier = fields["identifier"] { payload["identifier"] = identifier }
+        if let csr = fields["csrContent"] { payload["csrContent"] = csr }
+        if let app = fields["appIdId"] { payload["appIdId"] = app }
+        if let certificate = fields["certificateId"] ?? fields["certificateIds"] { payload["certificateIds"] = certificate }
+        if let device = fields["deviceIds"] { payload["deviceIds"] = device }
+        let body = try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
+        var components = URLComponents(
+            url: AppleEndpoints.developerServices.appendingPathComponent("services/\(AppleEndpoints.protocolVersion)/\(action)"),
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [URLQueryItem(name: "clientId", value: AppleEndpoints.xcodeClientID)]
+        var request = try appleRequest(components.url!, method: "POST")
+        request.setValue("text/x-xml-plist", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let response = try await send(request, secrets: [])
+        guard (200...299).contains(response.status) else {
+            throw LiQianError.apple(response.message ?? "开发者接口返回 HTTP \(response.status)。")
         }
-        var config = URLRequest(url: AppleEndpoints.appStoreConnect.appendingPathComponent("olympus/v1/app/config"))
-        config.url = URL(string: "https://appstoreconnect.apple.com/olympus/v1/app/config?hostname=itunesconnect.apple.com")
-        let (data, _) = try await session.data(for: config)
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for key in ["authServiceKey", "oidcServiceKey"] {
-                if let value = object[key] as? String, !value.isEmpty { return value }
-            }
-        }
-        throw LiQianError.apple("没有从 Apple 读到登录用的 widget key。")
+        return response
     }
 
-    private func hashcashChallenge() async throws -> (bits: Int, challenge: String) {
-        var components = URLComponents(url: AppleEndpoints.idmsa.appendingPathComponent("appleauth/auth/signin"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "widgetKey", value: widgetKey)]
-        var request = URLRequest(url: components.url!)
-        request.httpMethod = "GET"
-        request.setValue(widgetKey, forHTTPHeaderField: "X-Apple-Widget-Key")
-        let (_, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              let bitsText = http.value(forHTTPHeaderField: "X-Apple-HC-Bits"),
-              let bits = Int(bitsText),
-              let challenge = http.value(forHTTPHeaderField: "X-Apple-HC-Challenge") else {
-            throw LiQianError.apple("Apple 没有返回登录校验参数。")
+    private func unwrapPayload(_ data: Data) -> Data {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let embedded = firstBlob(plist), embedded.count > 64 else {
+            return data
         }
-        return (bits, challenge)
+        return embedded
+    }
+
+    private func firstBlob(_ value: Any) -> Data? {
+        if let data = value as? Data, data.count > 64 { return data }
+        if let text = value as? String, let data = Data(base64Encoded: text), data.count > 64 { return data }
+        if let dict = value as? [String: Any] {
+            for key in ["certContent", "certificate", "encodedProfile", "provisioningProfile", "profile"] {
+                if let found = dict[key].flatMap({ firstBlob($0) }) { return found }
+            }
+            for child in dict.values {
+                if let found = firstBlob(child) { return found }
+            }
+        } else if let list = value as? [Any] {
+            for child in list {
+                if let found = firstBlob(child) { return found }
+            }
+        }
+        return nil
     }
 
     private func portal(_ path: String, fields: [String: String] = [:]) async throws -> PortalBody {
+        if !grandSlam.developerToken.isEmpty {
+            return try await xcodePortal(path, fields: fields)
+        }
         var request = try appleRequest(AppleEndpoints.developer.appendingPathComponent("services-account/\(AppleEndpoints.protocolVersion)/\(path)"), method: "POST")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(DeveloperPortal.form(fields).utf8)
@@ -321,6 +303,9 @@ final class AppleIDClient: @unchecked Sendable {
     }
 
     private func download(_ path: String, query: [String: String]) async throws -> Data {
+        if !grandSlam.developerToken.isEmpty {
+            return unwrapPayload(try await xcodePortal(path, fields: query).data)
+        }
         var components = URLComponents(url: AppleEndpoints.developer.appendingPathComponent("services-account/\(AppleEndpoints.protocolVersion)/\(path)"), resolvingAgainstBaseURL: false)!
         components.queryItems = query.keys.sorted().map { URLQueryItem(name: $0, value: query[$0]) }
         var request = try appleRequest(components.url!)
@@ -360,10 +345,11 @@ final class AppleIDClient: @unchecked Sendable {
             throw LiQianError.apple("Apple 没有返回 HTTP 响应。")
         }
         absorb(http, url: request.url!)
-        let text = DeveloperPortal.sanitized(String(data: data, encoding: .utf8) ?? "", secrets: secrets)
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let text = DeveloperPortal.sanitized(raw, secrets: secrets)
         let parsed = try? JSONSerialization.jsonObject(with: data)
         let json = parsed as? [String: Any]
-        let message = text.isEmpty ? nil : text
+        let message: String? = (200...299).contains(http.statusCode) ? nil : AppleResponseText.message(status: http.statusCode, body: text)
         return PortalBody(status: http.statusCode, data: data, json: json, message: message)
     }
 

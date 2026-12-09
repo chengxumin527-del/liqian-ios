@@ -9,26 +9,29 @@ struct SplashView: View {
 
     var body: some View {
         ZStack {
-            AmbientBackground()
+            Color.black.ignoresSafeArea()
             VStack(spacing: 22) {
-                seal
-                VStack(spacing: 8) {
-                    Text("璃签")
-                        .font(.system(size: 42, weight: .semibold, design: .rounded))
+                ZStack {
+                    Circle()
+                        .fill(.ultraThinMaterial)
+                        .frame(width: 148, height: 148)
+                        .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
+                    Circle()
+                        .trim(from: 0, to: appeared ? 1 : 0.05)
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .frame(width: 168, height: 168)
+                        .rotationEffect(.degrees(appeared ? 360 : 0))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 1.6), value: appeared)
+                    Text("签")
+                        .font(.system(size: 62, weight: .medium, design: .serif))
                         .foregroundStyle(.white)
-                    Text("用你自己的 Apple ID 签名")
-                        .font(.subheadline)
-                        .foregroundStyle(Glass.secondaryText)
                 }
+                .scaleEffect(appeared ? 1 : 0.86)
                 .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 10)
-            }
-            VStack {
-                Spacer()
-                Text("轻触跳过")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .padding(.bottom, 36)
+                Text("璃签")
+                    .font(.system(size: 42, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .opacity(appeared ? 1 : 0)
             }
         }
         .contentShape(Rectangle())
@@ -42,35 +45,6 @@ struct SplashView: View {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             finish()
         }
-    }
-
-    private var seal: some View {
-        ZStack {
-            Circle()
-                .fill(.ultraThinMaterial)
-                .frame(width: 148, height: 148)
-                .overlay(
-                    Circle().stroke(
-                        AngularGradient(
-                            colors: [.white.opacity(0.9), .white.opacity(0.05), .cyan.opacity(0.8), .white.opacity(0.9)],
-                            center: .center
-                        ),
-                        lineWidth: 1.4
-                    )
-                )
-                .shadow(color: Color(red: 0.45, green: 0.62, blue: 1).opacity(0.35), radius: 30)
-            Circle()
-                .trim(from: 0, to: appeared ? 1 : 0.05)
-                .stroke(Glass.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .frame(width: 168, height: 168)
-                .rotationEffect(.degrees(appeared ? 360 : 0))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 1.6), value: appeared)
-            Text("签")
-                .font(.system(size: 62, weight: .medium, design: .serif))
-                .foregroundStyle(.white)
-        }
-        .scaleEffect(appeared ? 1 : 0.86)
-        .opacity(appeared ? 1 : 0)
     }
 
     private func finish() {

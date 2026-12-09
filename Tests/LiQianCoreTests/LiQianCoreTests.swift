@@ -263,6 +263,98 @@ final class LiQianCoreTests: XCTestCase {
         data.setU32LE(offset + 64, 0)
         data.setU32LE(offset + 68, 0)
     }
+
+    func testPBKDF2AndHMAC() {
+        let one = SRP.pbkdf2SHA256(password: Data("password".utf8), salt: Data("salt".utf8), iterations: 1, length: 32)
+        XCTAssertEqual(Digests.hex(one), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+        let two = SRP.pbkdf2SHA256(password: Data("password".utf8), salt: Data("salt".utf8), iterations: 2, length: 32)
+        XCTAssertEqual(Digests.hex(two), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+        XCTAssertEqual(Digests.hex(SRP.hmacSHA256(key: Data(), message: Data())), "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad")
+        let fo = SRP.derivedKey(password: "secret", salt: Data([1, 2, 3, 4]), iterations: 1, protocolName: "s2k_fo")
+        XCTAssertEqual(fo.count, 32)
+        XCTAssertNotEqual(fo, SRP.derivedKey(password: "secret", salt: Data([1, 2, 3, 4]), iterations: 1, protocolName: "s2k"))
+    }
+
+    func testModularArithmeticAndSRPAgreement() throws {
+        XCTAssertEqual((BigUInt(UInt32(100)) % BigUInt(UInt32(7))).limbs, [2])
+        XCTAssertEqual(BigUInt(UInt32(2)).modPow(BigUInt(UInt32(10)), modulo: BigUInt(UInt32(1000))).limbs, [24])
+        XCTAssertEqual(SRP.Group.rfc5054_2048.length, 256)
+        XCTAssertEqual(SRP.Group.rfc5054_2048.generator.modPow(BigUInt(UInt32(1)), modulo: SRP.Group.rfc5054_2048.modulus).limbs, [2])
+
+        let group = SRP.Group.test31
+        let salt = Data([9, 8, 7, 6])
+        let derived = SRP.derivedKey(password: "pw", salt: salt, iterations: 2, protocolName: "s2k")
+        let client = SRP.Client(group: group, privateExponent: Data([3, 1, 4, 1]))
+        let server = try TestSRPServer(group: group, username: "user@apple.com", salt: salt, derived: derived, privateExponent: Data([2, 7, 1, 8]))
+        let proof = try client.prove(username: "user@apple.com", salt: salt, serverPublic: server.publicValue, derivedKey: derived)
+        let checked = try server.accept(clientPublic: proof.clientPublic, m1: proof.m1)
+        XCTAssertEqual(checked.sessionKey, proof.sessionKey)
+        XCTAssertEqual(checked.m2, SRP.Client.expectedServerProof(clientPublic: proof.clientPublic, m1: proof.m1, sessionKey: proof.sessionKey))
+    }
+
+    func testHTMLErrorIsNotShownVerbatim() {
+        let page = "<html><head><title>503 Service Temporarily Unavailable</title></head><body><h1>503 Service Temporarily Unavailable</h1><center>Apple</center></body></html>"
+        let message = AppleResponseText.message(status: 503, body: page)
+        XCTAssertFalse(message.contains("<html"))
+        XCTAssertFalse(message.contains("ancestorOrigins"))
+        XCTAssertTrue(message.contains("503"))
+        XCTAssertTrue(AppleEndpoints.hosts.contains("gsa.apple.com"))
+        XCTAssertEqual(GrandSlamMessage.endpoint.host, "gsa.apple.com")
+        XCTAssertFalse(GrandSlamMessage.endpoint.absoluteString.contains("appleauth/auth/signin"))
+    }
+}
+
+private struct TestSRPServer {
+    let group: SRP.Group
+    let username: String
+    let salt: Data
+    let derived: Data
+    let secret: BigUInt
+    let publicValue: Data
+
+    init(group: SRP.Group, username: String, salt: Data, derived: Data, privateExponent: Data) throws {
+        self.group = group
+        self.username = username
+        self.salt = salt
+        self.derived = derived
+        secret = BigUInt(bigEndian: privateExponent)
+        let length = group.length
+        let N = group.modulus
+        let g = group.generator
+        let x = BigUInt(bigEndian: derived)
+        let v = g.modPow(x, modulo: N)
+        let k = BigUInt(bigEndian: Digests.sha256(concatTest(N.bigEndianPadded(length), g.bigEndianPadded(length))))
+        let gb = g.modPow(secret, modulo: N)
+        let B = (k.multiplied(by: v) + gb) % N
+        publicValue = B.bigEndianPadded(length)
+    }
+
+    func accept(clientPublic: Data, m1: Data) throws -> (sessionKey: Data, m2: Data) {
+        let length = group.length
+        let N = group.modulus
+        let g = group.generator
+        let A = BigUInt(bigEndian: clientPublic)
+        let B = BigUInt(bigEndian: publicValue)
+        let u = BigUInt(bigEndian: Digests.sha256(concatTest(A.bigEndianPadded(length), B.bigEndianPadded(length))))
+        let x = BigUInt(bigEndian: derived)
+        let v = g.modPow(x, modulo: N)
+        let vu = v.modPow(u, modulo: N)
+        let base = A.multiplied(by: vu) % N
+        let S = base.modPow(secret, modulo: N)
+        let sessionKey = Digests.sha256(S.bigEndianPadded(length))
+        let expected = SRP.Client.m1(username: username, salt: salt, clientPublic: A.bigEndianPadded(length), serverPublic: B.bigEndianPadded(length), sessionKey: sessionKey, group: group)
+        if expected != m1 {
+            throw LiQianError.crypto("M1")
+        }
+        let m2 = SRP.Client.expectedServerProof(clientPublic: A.bigEndianPadded(length), m1: m1, sessionKey: sessionKey)
+        return (sessionKey, m2)
+    }
+}
+
+private func concatTest(_ left: Data, _ right: Data) -> Data {
+    var data = left
+    data.append(right)
+    return data
 }
 
 private struct FakeRSA: RSAKeySigning {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct RootView: View {
     @StateObject private var model = SigningModel()
@@ -6,18 +7,28 @@ struct RootView: View {
     @State private var tab = 0
 
     var body: some View {
-        ZStack {
-            AmbientBackground()
-            if showSplash {
-                SplashView {
-                    withAnimation(.easeInOut(duration: 0.45)) {
-                        showSplash = false
+        NavigationStack {
+            ZStack {
+                AmbientBackground()
+                if showSplash {
+                    SplashView {
+                        withAnimation(.easeInOut(duration: 0.45)) {
+                            showSplash = false
+                        }
                     }
-                }
-                .transition(.opacity)
-            } else {
-                shell
                     .transition(.opacity)
+                } else {
+                    shell
+                        .transition(.opacity)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { Keyboard.dismiss() }
+                        .foregroundStyle(.white)
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -54,8 +65,8 @@ struct RootView: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 42)
-                .foregroundStyle(.white)
-                .background(tab == index ? AnyShapeStyle(Glass.accent) : AnyShapeStyle(Color.clear), in: Capsule())
+                .foregroundStyle(tab == index ? Color.black : Color.white)
+                .background(tab == index ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.clear), in: Capsule())
         }
         .buttonStyle(.plain)
     }

@@ -8,10 +8,13 @@ struct SigningView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                header
+                Text("璃签")
+                    .font(.system(size: 40, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.top, 8)
                 GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        Label(model.ipaName.isEmpty ? "还没有 IPA" : model.ipaName, systemImage: "doc.zipper")
+                        Label(model.ipaName.isEmpty ? "IPA" : model.ipaName, systemImage: "doc.zipper")
                             .font(.headline)
                             .foregroundStyle(.white)
                         if !model.bundleID.isEmpty {
@@ -19,9 +22,6 @@ struct SigningView: View {
                                 .font(.footnote.monospaced())
                                 .foregroundStyle(Glass.secondaryText)
                         }
-                        Text(model.encrypted ? "这个包仍被 App Store 加密，不能签名。" : "签名使用你自己的个人开发证书，不使用共享或企业证书。")
-                            .font(.footnote)
-                            .foregroundStyle(Glass.secondaryText)
                         SecondaryGlassButton(title: "导入 IPA", systemImage: "square.and.arrow.down") {
                             importing = true
                         }
@@ -34,25 +34,17 @@ struct SigningView: View {
                             .foregroundStyle(.white)
                         GlassField(title: "账号", systemImage: "person", text: $model.appleID, keyboard: .emailAddress, textContent: .username)
                         GlassField(title: "密码", systemImage: "lock", text: $model.password, secure: true, textContent: .password)
-                        Toggle("把密码留在本机钥匙串", isOn: $model.rememberPassword)
+                        Toggle("记住密码", isOn: $model.rememberPassword)
                             .font(.footnote)
                             .tint(.white)
-                            .foregroundStyle(Glass.secondaryText)
-                        Text("密码只发给 Apple，不写日志，也不经过别的服务器。")
-                            .font(.footnote)
-                            .foregroundStyle(Glass.secondaryText)
+                            .foregroundStyle(.white)
                     }
                 }
                 GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("设备 UDID")
-                            .font(.headline)
-                            .foregroundStyle(.white)
                         GlassField(title: "UDID", systemImage: "iphone", text: $model.udid)
-                        Text("iOS 不让应用直接读取 UDID。可以从本机配对通道读取，也可以从电脑粘贴。")
-                            .font(.footnote)
-                            .foregroundStyle(Glass.secondaryText)
-                        SecondaryGlassButton(title: "从本机通道读取", systemImage: "dot.radiowaves.left.and.right") {
+                        SecondaryGlassButton(title: "读取 UDID", systemImage: "dot.radiowaves.left.and.right") {
+                            Keyboard.dismiss()
                             model.readUDIDFromTunnel()
                         }
                     }
@@ -60,39 +52,32 @@ struct SigningView: View {
                 if model.needsCode {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("双重认证")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            Text(model.codeHint)
-                                .font(.footnote)
-                                .foregroundStyle(Glass.secondaryText)
                             GlassField(title: "验证码", systemImage: "number", text: $model.code, keyboard: .numberPad)
-                            SecondaryGlassButton(title: "发送短信验证码", systemImage: "message") {
+                            SecondaryGlassButton(title: "短信验证码", systemImage: "message") {
                                 model.sendSMS()
                             }
-                            GlassButton(title: "提交验证码", systemImage: "checkmark", enabled: !model.working) {
+                            GlassButton(title: "提交", systemImage: "checkmark", enabled: !model.working) {
+                                Keyboard.dismiss()
                                 model.submitCode()
                             }
                         }
                     }
                 }
                 GlassButton(
-                    title: model.working ? "正在处理" : "签名",
+                    title: model.working ? "处理中" : "签名",
                     systemImage: "signature",
                     enabled: !model.working && !model.needsCode && !model.ipaName.isEmpty && !model.encrypted
                 ) {
+                    Keyboard.dismiss()
                     model.sign()
                 }
                 if !model.steps.isEmpty {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("进度")
-                                .font(.headline)
-                                .foregroundStyle(.white)
                             ForEach(model.steps) { step in
                                 HStack(spacing: 10) {
                                     Image(systemName: symbol(step.state))
-                                        .foregroundStyle(color(step.state))
+                                        .foregroundStyle(.white.opacity(step.state == "waiting" ? 0.35 : 1))
                                         .frame(width: 18)
                                     Text(step.title)
                                         .foregroundStyle(.white)
@@ -106,38 +91,18 @@ struct SigningView: View {
                 if let url = model.signedURL {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("签名完成")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            Text("可以通过系统分享表导出已签名的 IPA。安装要另走本机配对通道，不是电脑那种 USB 安装。")
-                                .font(.footnote)
-                                .foregroundStyle(Glass.secondaryText)
                             ShareLink(item: url) {
-                                Label("导出已签名 IPA", systemImage: "square.and.arrow.up")
+                                Label("导出", systemImage: "square.and.arrow.up")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 46)
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(.white)
-                            .background(.thinMaterial, in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.32), lineWidth: 1))
-                            SecondaryGlassButton(title: "通过本机通道安装", systemImage: "arrow.down.circle") {
+                            .background(Color.white.opacity(0.06), in: Capsule())
+                            .overlay(Capsule().stroke(Glass.line, lineWidth: 1))
+                            SecondaryGlassButton(title: "安装", systemImage: "arrow.down.circle") {
                                 model.installSigned()
-                            }
-                        }
-                    }
-                }
-                if !model.warnings.isEmpty {
-                    GlassCard {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("需要知道")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            ForEach(model.warnings, id: \.self) { warning in
-                                Text(warning)
-                                    .font(.footnote)
-                                    .foregroundStyle(Glass.secondaryText)
                             }
                         }
                     }
@@ -145,18 +110,12 @@ struct SigningView: View {
                 if !model.errorText.isEmpty {
                     Text(model.errorText)
                         .font(.footnote)
-                        .foregroundStyle(Color(red: 1, green: 0.75, blue: 0.75))
-                        .padding(.horizontal, 4)
-                }
-                if !model.lines.isEmpty {
-                    Text(model.lines.joined(separator: "\n"))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Glass.secondaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(.white)
+                        .lineLimit(4)
                 }
             }
             .padding(20)
-            .padding(.bottom, 88)
+            .padding(.bottom, 140)
         }
         .scrollDismissesKeyboard(.interactively)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
@@ -166,33 +125,12 @@ struct SigningView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("璃签")
-                .font(.system(size: 40, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
-            Text(model.status)
-                .font(.subheadline)
-                .foregroundStyle(Glass.secondaryText)
-        }
-        .padding(.top, 8)
-    }
-
     private func symbol(_ state: String) -> String {
         switch state {
         case "done": return "checkmark.circle.fill"
         case "active": return "circle.dotted"
         case "failed": return "xmark.circle.fill"
         default: return "circle"
-        }
-    }
-
-    private func color(_ state: String) -> Color {
-        switch state {
-        case "done": return Color(red: 0.55, green: 0.9, blue: 0.75)
-        case "failed": return Color(red: 1, green: 0.6, blue: 0.62)
-        case "active": return .white
-        default: return Color.white.opacity(0.35)
         }
     }
 }
