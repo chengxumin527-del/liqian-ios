@@ -351,7 +351,7 @@ final class GrandSlamClient {
                             dataRaw.baseAddress,
                             data.count,
                             outputRaw.baseAddress,
-                            output.count,
+                            outputRaw.count,
                             &moved
                         )
                     }
