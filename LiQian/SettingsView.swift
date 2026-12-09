@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import LiQianCore
 
 struct SettingsView: View {
     @ObservedObject var model: SigningModel

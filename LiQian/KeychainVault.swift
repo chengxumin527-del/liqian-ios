@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import LiQianCore
 
 enum KeychainVault {
     private static let passwordService = "com.liqian.signer.appleid"

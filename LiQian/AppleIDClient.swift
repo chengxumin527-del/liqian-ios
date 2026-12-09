@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import LiQianCore
 
 struct PreparedSigning {
     var material: SignMaterial

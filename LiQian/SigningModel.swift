@@ -409,7 +409,7 @@ final class SigningModel: ObservableObject {
 
 private extension Task where Failure == Never {
     func valueMap(_ body: @escaping (Success) -> Void) {
-        Task {
+        Task<Void, Never> {
             body(await value)
         }
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-extension Data {
+public extension Data {
     mutating func appendBE<T: FixedWidthInteger>(_ value: T) {
         var big = value.bigEndian
         Swift.withUnsafeBytes(of: &big) { append(contentsOf: $0) }
@@ -31,9 +31,9 @@ extension Data {
         return T(bigEndian: value)
     }
 
-    func u32LE(_ offset: Int) -> UInt32 { integerLE(UInt32.self, at: offset) }
+    public func u32LE(_ offset: Int) -> UInt32 { integerLE(UInt32.self, at: offset) }
     func u32BE(_ offset: Int) -> UInt32 { integerBE(UInt32.self, at: offset) }
-    func u64LE(_ offset: Int) -> UInt64 { integerLE(UInt64.self, at: offset) }
+    public func u64LE(_ offset: Int) -> UInt64 { integerLE(UInt64.self, at: offset) }
     func u64BE(_ offset: Int) -> UInt64 { integerBE(UInt64.self, at: offset) }
 
     mutating func setU32LE(_ offset: Int, _ value: UInt32) {
