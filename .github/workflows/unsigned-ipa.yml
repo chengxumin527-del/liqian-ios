@@ -7,14 +7,14 @@ on:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Test signing core
         run: swift test
 
   ipa:
-    runs-on: macos-latest
+    runs-on: macos-15
     needs: test
     steps:
       - uses: actions/checkout@v4
