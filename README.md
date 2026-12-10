@@ -54,6 +54,35 @@
 
 当前仓库是 Origin 上的私有草稿。把同一份代码推到 GitHub 之后，上面的 workflow 才会在 GitHub 上跑。
 
+
+## 在 Mac 上本地编译，并用 USB 安装
+
+不想等 GitHub Actions 时，可以在一台装了 Xcode 的 Mac 上本地打出同样的 IPA。编译 iOS 应用需要 macOS，Windows 不能跑 `xcodebuild`。
+
+```bash
+scripts/build-local-ipa.sh
+```
+
+默认产物是 `LiQian-unsigned.ipa`，没有签名，和 Actions 上传的未签名包一样。中间文件在 `build-local/`。
+
+如果这台 Mac 的 Xcode 已经登录了你自己的开发者账号，可以让 Xcode 签名：
+
+```bash
+DEVELOPMENT_TEAM=你的团队ID scripts/build-local-ipa.sh
+```
+
+产物是 `LiQian-signed.ipa`。不要使用共享或企业证书。
+
+手机用 USB 连上电脑后，安装：
+
+```bash
+scripts/install-usb.sh LiQian-unsigned.ipa
+```
+
+脚本按这个顺序找安装工具：`tidevice`，然后 `ios-deploy`（只接受 `.app`），然后 Mac 上的 `xcrun devicectl`。多台设备时设置 `UDID=设备UDID`。
+
+Windows 上可以用已安装的 tidevice 安装已经打好的 IPA，但不能在 Windows 上编译。未签名的 IPA 会被未越狱的 iOS 拒绝安装。要装进手机，需要先用你自己的 Apple ID 签好这个包。
+
 ## 许可证
 
 本仓库代码使用 MIT。详见 `LICENSE` 和 `THIRD_PARTY_NOTICES.md`。
