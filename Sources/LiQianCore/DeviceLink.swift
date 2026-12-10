@@ -393,3 +393,73 @@ public enum Hashcash {
         )
     }
 }
+
+
+public enum PairingFileHint {
+    /// Windows lockdown records are named after the device UDID. The plist itself has no UDID field.
+    public static func udid(fromFileName filename: String) -> String? {
+        let base = (filename as NSString).deletingPathExtension
+        let modern = #"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}$"#
+        let legacy = #"^[0-9A-Fa-f]{40}$"#
+        if base.range(of: modern, options: .regularExpression) != nil { return base }
+        if base.range(of: legacy, options: .regularExpression) != nil { return base }
+        return nil
+    }
+}
+
+public enum RSAPrivateKeyFormat {
+    /// iOS `SecKeyCreateWithData` expects an RSA private key in PKCS#1.
+    /// Apple lockdown pairing files store the host key as PKCS#8 (`BEGIN PRIVATE KEY`).
+    public static func pkcs1(from data: Data) -> Data {
+        let der = pemBody(data) ?? data
+        return unwrapPKCS8(der) ?? der
+    }
+
+    private static func pemBody(_ data: Data) -> Data? {
+        guard let text = String(data: data, encoding: .utf8), text.contains("-----") else { return nil }
+        let body = text.split(whereSeparator: \.isNewline).filter { !$0.contains("-----") }.joined()
+        return Data(base64Encoded: body)
+    }
+
+    private static func unwrapPKCS8(_ der: Data) -> Data? {
+        var offset = 0
+        guard let outer = readTLV(der, offset: &offset), outer.tag == 0x30 else { return nil }
+        var inner = 0
+        let content = outer.content
+        guard let version = readTLV(content, offset: &inner), version.tag == 0x02 else { return nil }
+        guard let algorithm = readTLV(content, offset: &inner), algorithm.tag == 0x30 else { return nil }
+        guard algorithm.content.contains(Data([0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01])) else { return nil }
+        guard let key = readTLV(content, offset: &inner), key.tag == 0x04 else { return nil }
+        guard key.content.first == 0x30 else { return nil }
+        return key.content
+    }
+
+    private struct TLV {
+        var tag: UInt8
+        var content: Data
+    }
+
+    private static func readTLV(_ data: Data, offset: inout Int) -> TLV? {
+        guard offset < data.count else { return nil }
+        let tag = data[offset]
+        offset += 1
+        guard offset < data.count else { return nil }
+        let first = data[offset]
+        offset += 1
+        var length = 0
+        if first & 0x80 == 0 {
+            length = Int(first)
+        } else {
+            let count = Int(first & 0x7F)
+            guard count > 0, count <= 4, offset + count <= data.count else { return nil }
+            for _ in 0..<count {
+                length = (length << 8) | Int(data[offset])
+                offset += 1
+            }
+        }
+        guard length >= 0, offset + length <= data.count else { return nil }
+        let content = data.subdata(in: offset..<(offset + length))
+        offset += length
+        return TLV(tag: tag, content: content)
+    }
+}

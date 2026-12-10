@@ -534,7 +534,7 @@ private func lockdownWrite(_ connection: SSLConnectionRef, _ data: UnsafeRawPoin
     return errSSLClosedAbort
 }
 
-private func normalizeKey(_ data: Data) -> Data { der(fromPEM: data) ?? data }
+private func normalizeKey(_ data: Data) -> Data { RSAPrivateKeyFormat.pkcs1(from: data) }
 private func normalizeCertificate(_ data: Data) -> Data { der(fromPEM: data) ?? data }
 
 private func der(fromPEM data: Data) -> Data? {

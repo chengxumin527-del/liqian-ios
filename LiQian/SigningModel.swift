@@ -61,6 +61,7 @@ final class SigningModel: ObservableObject {
         if let port = defaults.string(forKey: "liqian.lockdownPort"), !port.isEmpty { lockdownPort = port }
         if let mux = defaults.string(forKey: "liqian.usbmuxPort"), !mux.isEmpty { usbmuxPort = mux }
         if let savedUDID = defaults.string(forKey: "liqian.udid") { udid = savedUDID }
+        adoptPairingDroppedInDocuments()
         refreshPairingSummary()
     }
 
@@ -174,6 +175,7 @@ final class SigningModel: ObservableObject {
             let data = try Data(contentsOf: url)
             let record = try PairingRecord.parse(data)
             try store(record)
+            adoptUDID(fromFileName: url.lastPathComponent)
             note("已导入配对文件")
         } catch {
             errorText = liqianMessage(error)
@@ -270,12 +272,20 @@ final class SigningModel: ObservableObject {
     }
 
     private func finishSigning(_ ipaData: Data) async throws {
+        if udid.trimmingCharacters(in: .whitespacesAndNewlines).count < 20 {
+            adoptPairingDroppedInDocuments()
+        }
         if udid.trimmingCharacters(in: .whitespacesAndNewlines).count < 20, let record = loadPairing(), let ports = ports() {
             mark("udid", "active")
-            udid = try await Task.detached { [installer, host = tunnelHost, ports, record] in
-                try installer.readUDID(host: host, lockdownPort: ports.lockdown, usbmuxPort: ports.usbmux, record: record)
-            }.value
-            defaults.set(udid, forKey: "liqian.udid")
+            do {
+                udid = try await Task.detached { [installer, host = tunnelHost, ports, record] in
+                    try installer.readUDID(host: host, lockdownPort: ports.lockdown, usbmuxPort: ports.usbmux, record: record)
+                }.value
+                defaults.set(udid, forKey: "liqian.udid")
+            } catch {
+                // The pairing plist does not contain the UDID. A failed tunnel must not hide that the file itself was read.
+                note("配对文件已读取，但本机通道没有返回 UDID。")
+            }
         }
         mark("udid", udid.count >= 20 ? "done" : "failed")
         mark("certificate", "active")
@@ -385,8 +395,42 @@ final class SigningModel: ObservableObject {
     }
 
     private func loadPairing() -> PairingRecord? {
-        guard let data = try? Data(contentsOf: pairingFile) else { return nil }
-        return try? PairingRecord.parse(data)
+        if let data = try? Data(contentsOf: pairingFile), let record = try? PairingRecord.parse(data) {
+            return record
+        }
+        return adoptPairingDroppedInDocuments()
+    }
+
+    /// USB copies keep the computer filename, which is the UDID. They are not renamed to pairing.plist.
+    @discardableResult
+    private func adoptPairingDroppedInDocuments() -> PairingRecord? {
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
+        let plists = files.filter { $0.pathExtension.lowercased() == "plist" }
+            .sorted { lhs, rhs in
+                if lhs.lastPathComponent == "pairing.plist" { return true }
+                if rhs.lastPathComponent == "pairing.plist" { return false }
+                return lhs.lastPathComponent < rhs.lastPathComponent
+            }
+        var adopted: PairingRecord?
+        for url in plists {
+            guard let data = try? Data(contentsOf: url), let record = try? PairingRecord.parse(data) else { continue }
+            if adopted == nil {
+                if url.lastPathComponent != "pairing.plist" {
+                    try? record.plist().write(to: pairingFile, options: .completeFileProtection)
+                }
+                adopted = record
+            }
+            adoptUDID(fromFileName: url.lastPathComponent)
+        }
+        return adopted
+    }
+
+    private func adoptUDID(fromFileName filename: String) {
+        guard udid.trimmingCharacters(in: .whitespacesAndNewlines).count < 20 else { return }
+        guard let found = PairingFileHint.udid(fromFileName: filename) else { return }
+        udid = found
+        defaults.set(found, forKey: "liqian.udid")
     }
 
     private func refreshPairingSummary() {
